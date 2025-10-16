@@ -530,6 +530,13 @@ const EventLeaderboard = () => {
       const winner = pi === pj ? (ti.localeCompare(tj) <= 0 ? ti : tj) : pi > pj ? ti : tj;
       nextWins[winner] = (nextWins[winner] ?? 0) + 1;
     }
+    // Build PlayOff round-robin matches among qualified teams
+    const roundRobinMatches = [
+      { teamA: nextTeams[0] ?? 'Team 1', teamB: nextTeams[1] ?? 'Team 2', scoreA: 0, scoreB: 0, status: 'upcoming' as const },
+      { teamA: nextTeams[0] ?? 'Team 1', teamB: nextTeams[2] ?? 'Team 3', scoreA: 0, scoreB: 0, status: 'upcoming' as const },
+      { teamA: nextTeams[1] ?? 'Team 2', teamB: nextTeams[2] ?? 'Team 3', scoreA: 0, scoreB: 0, status: 'upcoming' as const },
+    ];
+
     const finalists = [...nextTeams]
       .sort((a, b) => {
         const aw = nextWins[a] ?? 0;
@@ -548,6 +555,7 @@ const EventLeaderboard = () => {
 
     return {
       columns: [
+        { title: 'PlayOff — Round Robin', matches: roundRobinMatches },
         { title: 'Final', matches: finals },
       ],
     } as Bracket;
@@ -732,11 +740,49 @@ const EventLeaderboard = () => {
       next.columns[col].matches[mIdx].scoreB = newB;
       if (newA !== newB) next.columns[col].matches[mIdx].status = 'completed';
 
-      const match = next.columns[col].matches[mIdx];
-      if (match.scoreA !== match.scoreB && col === 0 && mIdx === 0) {
-        const winner = match.scoreA > match.scoreB ? match.teamA : match.teamB;
-        (next as any).winner = winner;
+      // If round-robin scores changed, recompute finalists for the Final column
+      if (col === 0) {
+        const rr = next.columns[0].matches;
+        const teams = Array.from(new Set(rr.flatMap(m => [m.teamA, m.teamB])));
+        const wins: Record<string, number> = Object.fromEntries(teams.map(t => [t, 0]));
+        rr.forEach(m => {
+          if (m.scoreA === m.scoreB) return; // ignore ties while unresolved
+          const w = m.scoreA > m.scoreB ? m.teamA : m.teamB;
+          wins[w] = (wins[w] ?? 0) + 1;
+        });
+        const allGroupRows = [...(valorantGroupsData['A'] ?? []), ...(valorantGroupsData['B'] ?? []), ...(valorantGroupsData['C'] ?? [])];
+        const nextPts: Record<string, number> = Object.fromEntries(teams.map(t => {
+          const src = allGroupRows.find(r => r.team === t);
+          return [t, Number(src?.points ?? 0) || 0];
+        }));
+        const finalists = [...teams].sort((a, b) => {
+          const aw = wins[a] ?? 0;
+          const bw = wins[b] ?? 0;
+          if (bw !== aw) return bw - aw;
+          const ap = Number(nextPts[a] ?? 0) || 0;
+          const bp = Number(nextPts[b] ?? 0) || 0;
+          if (bp !== ap) return bp - ap;
+          return a.localeCompare(b);
+        }).slice(0, 2);
+        const finalMatch = next.columns[1]?.matches?.[0];
+        if (finalMatch) {
+          finalMatch.teamA = finalists[0] ?? finalMatch.teamA;
+          finalMatch.teamB = finalists[1] ?? finalMatch.teamB;
+          finalMatch.scoreA = 0;
+          finalMatch.scoreB = 0;
+          finalMatch.status = 'upcoming';
+          (next as any).winner = undefined;
+        }
       }
+
+      // If Final changed, set overall winner
+      if (col === 1) {
+        const match = next.columns[1].matches[0];
+        if (match && match.scoreA !== match.scoreB) {
+          (next as any).winner = match.scoreA > match.scoreB ? match.teamA : match.teamB;
+        }
+      }
+
       return next;
     });
     setIsDirty(true);
@@ -3516,7 +3562,7 @@ const EventLeaderboard = () => {
               </div>
             ) : gameId === 'valorant' ? (
               <div className="space-y-6">
-                <h3 className="font-orbitron text-2xl tracking-tight">Knockout Stage — Group Winners</h3>
+                <h3 className="font-orbitron text-2xl tracking-tight">PlayOff — Group Winners</h3>
                 {canEdit && (
                   <div className="flex items-center gap-3 text-sm mt-2">
                     {isSupabaseConfigured() ? (
@@ -3848,7 +3894,7 @@ const header = (
       </div>
     </div>
 
-    {/* 🔹 Image Header Section */}
+    {/* �� Image Header Section */}
     <div className="relative h-48 sm:h-56 md:h-64">
       <img
         src={selectedGame?.image ?? event?.image}
